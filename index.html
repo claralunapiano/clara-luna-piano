@@ -832,10 +832,44 @@ var CONFIG = {
   });
 })();
 
+// Lee la fuente de la visita (UTMs, fbclid o referrer) y la manda a Stripe
+// como client_reference_id, que queda guardado en la sesión y llega al webhook.
+// La fuente se guarda 30 días en el navegador: si la persona vuelve después
+// sin UTMs, se respeta la fuente por la que llegó la primera vez.
+function leerAtribucion() {
+  var q = new URLSearchParams(window.location.search);
+  var get = function (k) { return (q.get(k) || "").trim(); };
+  var src = get("utm_source"), med = get("utm_medium"), cmp = get("utm_campaign");
+  if (!src && q.get("fbclid")) { src = "meta"; med = med || "cpc"; }
+  if (!src && q.get("gclid")) { src = "google"; med = med || "cpc"; }
+  if (!src && document.referrer) {
+    var r = document.referrer;
+    if (r.indexOf("facebook.com") !== -1 || r.indexOf("instagram.com") !== -1) { src = "meta"; med = med || "social"; }
+    else if (r.indexOf("google.") !== -1) { src = "google"; med = med || "organic"; }
+    else if (r.indexOf("tiktok.com") !== -1) { src = "tiktok"; med = med || "social"; }
+  }
+  var KEY = "pacl_atribucion";
+  if (src) {
+    var ref = "src-" + src + "_med-" + (med || "none") + (cmp ? "_cmp-" + cmp : "");
+    ref = ref.replace(/[^A-Za-z0-9_-]/g, "-").substring(0, 200);
+    try { localStorage.setItem(KEY, JSON.stringify({ ref: ref, t: Date.now() })); } catch (e) {}
+    return ref;
+  }
+  try {
+    var guardado = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (guardado && Date.now() - guardado.t < 30 * 24 * 60 * 60 * 1000) return guardado.ref;
+  } catch (e) {}
+  return "src-direct_med-none";
+}
+// Guarda la fuente desde que la persona entra, no solo al hacer clic.
+leerAtribucion();
+
 // Se dispara al hacer clic en cualquier botón de compra: avisa a Meta y a Google
 // antes de mandar a la persona al pago de Stripe.
 function irAPagar(e) {
   try {
+    var btn = (e && e.currentTarget) || null;
+    if (btn) btn.href = CONFIG.LINK_PAGO + (CONFIG.LINK_PAGO.indexOf("?") === -1 ? "?" : "&") + "client_reference_id=" + leerAtribucion();
     if (window.fbq) {
       fbq("track", "InitiateCheckout", { value: Number(CONFIG.PRECIO), currency: CONFIG.MONEDA });
       fbq("trackCustom", "ClicComprar");
